@@ -3,6 +3,10 @@
 版本号独立于主控固件（nRF `v0.3.x` / WiFi `v0.0.x`）；SDK 与固件的协议对应关系见
 [`docs/protocol-support.md`](docs/protocol-support.md)。
 
+## 0.0.12（2026-12-18）
+
+- 二代卡改用主站正式 OTA 清单。新增 `OtaInfo::latest`，下载前重新核对，拒绝旧站、重定向、版本不匹配和跨模块文件。
+- `fetch`、`fetch_with_path` 保留原签名，非主站 URL 和自定义 OTA 路径会返回错误。旧卡可在本地控制台显式配置主站。录音上传由用户指定接收地址。
 
 ## 0.0.11（2026-11-26）
 

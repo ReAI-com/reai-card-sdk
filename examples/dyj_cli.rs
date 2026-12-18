@@ -115,7 +115,7 @@ fn usage() {
   led on|off|toggle
   ota check|start|status            ESP32 在线 OTA（需 STA 已连 + api_url 服务）
   ota update [secs]                 check→update→跟进 OTA_WIFI_PROCESS 到 SUCCESS/FAILED（默认上限 600s）
-  ota info <api_base_url> main|wifi 查服务器最新版本（不需要设备）
+  ota info main|wifi               查询主站最新正式版本（不需要设备）
   dfu                               仅让主控进 DFU 模式（之后广播 DFU_DYJ）
   dfu <package.zip> [packet_size] [prn]   主控完整升级：OTA 进 DFU → 扫 DFU_DYJ → Secure DFU 推包（默认 20 字节包、每 4 包回执）
   dfu-scan                          扫描已在 DFU 模式的主控（不需要先连设备）
@@ -141,8 +141,16 @@ async fn run(globals: &Globals, command: &[String]) -> reai_card_sdk::Result<()>
 
     // 不需要设备的在线命令
     if first == "ota" && command.get(1).map(String::as_str) == Some("info") {
-        let base = required(&command[2..], 0, "api base url")?;
-        let module = match required(&command[2..], 1, "main|wifi")? {
+        let (base, module) = match &command[2..] {
+            [module] => (reai_card_sdk::OTA_DEFAULT_API_BASE_URL, module.as_str()),
+            [base, module] => (base.as_str(), module.as_str()),
+            _ => {
+                return Err(reai_card_sdk::SdkError::InvalidCommand(
+                    "ota info main|wifi".into(),
+                ));
+            }
+        };
+        let module = match module {
             "main" => OtaModule::Main,
             "wifi" => OtaModule::Wifi,
             other => return Err(reai_card_sdk::SdkError::InvalidCommand(other.into())),

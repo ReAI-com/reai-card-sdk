@@ -745,7 +745,7 @@ pub struct ModuleCheck {
     pub result: bool,
 }
 
-/// `OTA_WIFI_CHECK` 的结果：ESP32 向 `api_url` + `ota_path`
+/// `OTA_WIFI_CHECK` 的结果：ESP32 向主站（早期固件使用设备配置的地址）
 /// 拉取版本信息后，告知是否有新固件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "camelCase")]

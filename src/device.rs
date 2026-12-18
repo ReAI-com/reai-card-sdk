@@ -871,7 +871,7 @@ impl DyjDevice {
     }
     // ========== WiFi 模块 OTA ==========
     //
-    // 需要 STA 已连上路由且能访问 `api_url` + `ota_path`
+    // 需要 STA 能访问 OTA 主站。Wi-Fi 0.1.6 及以下还受设备保存的查询地址影响。
     // （默认 `/ota/info?mod=wifi`，返回 `{version, versionCode, url}`）。没有该服务时
     // ESP32 回 `code 1 "OTA检查更新失败"`；STA 未连接回 `code 1 "WiFi未连接…"`。
 
@@ -979,7 +979,7 @@ impl DyjDevice {
         self.config_value("api_url").await
     }
 
-    /// ESP32 拉取 OTA 版本信息的相对路径（拼在 `api_url` 之后），
+    /// 仅旧固件会用到的 OTA 路径。Wi-Fi 0.1.7 起固定查询主站，
     /// 例如 `/ota/info?mod=wifi`（未配置时的固件默认值）。
     pub async fn set_wifi_ota_info_path(&self, path: &str) -> Result<CommandResponse> {
         validate_relative_path(path, "WiFi OTA info path")?;
@@ -3001,7 +3001,7 @@ mod tests {
         ));
         assert!(!device.clear_config("api_url").await.unwrap());
         device
-            .set_sta_api_base_url("https://dyj2.dev.reai.com/api")
+            .set_sta_api_base_url("https://block2-api.wainao.chat/api")
             .await
             .unwrap();
         assert!(device.clear_config("api_url").await.unwrap());
@@ -3224,7 +3224,7 @@ mod tests {
         device
             .upload_file_via_sta_to(
                 "1A2B3C4D.apm",
-                Some("https://dyj2.dev.reai.com/api/upload/DYJ001"),
+                Some("https://receiver.example/api/upload/DYJ001"),
             )
             .await
             .unwrap();
@@ -3238,7 +3238,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             sent,
-            "UPLOAD_FILE:{\"name\":\"/1A2B3C4D.apm\",\"url\":\"https://dyj2.dev.reai.com/api/upload/DYJ001\"}"
+            "UPLOAD_FILE:{\"name\":\"/1A2B3C4D.apm\",\"url\":\"https://receiver.example/api/upload/DYJ001\"}"
         );
     }
 
@@ -3248,7 +3248,7 @@ mod tests {
         let device = DyjDevice::from_transport(transport.clone()).await.unwrap();
         transport.wifi_open.store(true, Ordering::Relaxed);
         device
-            .set_wifi_upload_url("https://dyj2.dev.reai.com/api/upload/DYJ")
+            .set_wifi_upload_url("https://receiver.example/api/upload/DYJ")
             .await
             .unwrap();
         let sent = transport

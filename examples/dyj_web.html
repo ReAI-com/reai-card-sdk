@@ -274,7 +274,7 @@
     </div>
     <div class="group"><h3><span class="no">06</span>STA 上传</h3>
       <div class="row">
-        <input id="upUrl" placeholder="上传基址，如 https://dyj2.dev.reai.com/api/upload" style="min-width:230px">
+        <input id="upUrl" placeholder="上传基址，如 https://receiver.example/api/upload" style="min-width:230px">
         <button onclick="uploadUrlLoad()">读设备配置</button>
         <button class="primary" onclick="uploadUrlSave()">保存到设备</button>
       </div>
@@ -880,7 +880,7 @@ async function uploadUrlLoad() {
 async function uploadUrlSave() {
   const url = $('upUrl').value.trim();
   if (!url) return alert('先填上传基址');
-  if (url.length > 63) return alert(`基址 ${url.length} 字节，超过 CONFIG 值 63 字节上限\n（设备 ID 过长时用不带 ID 的短形式：https://dyj2.dev.reai.com/api/upload）`);
+  if (url.length > 63) return alert(`基址 ${url.length} 字节，超过 CONFIG 值 63 字节上限\n（设备 ID 过长时用不带 ID 的短形式：https://receiver.example/api/upload）`);
   setBusy(true, '写入设备…');
   try {
     await api('/api/upload/url', {method:'POST', body:{url}});

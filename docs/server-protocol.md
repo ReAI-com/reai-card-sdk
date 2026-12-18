@@ -2,62 +2,28 @@
 
 > 本文从 SDK 与固件消费者的角度，完整描述设备与后端服务之间**实际在用的协议**：
 > OTA 版本信息、录音上传，以及四条取数路径（BLE 取走 / AP 下载 / STA 上传 / 一键同步）的差异。
-> 服务端现状参考主项目 [docs/DEPLOY.md](../../docs/DEPLOY.md)（dyj2.dev.reai.com 测试服务端，nginx 静态 + Go 上传服务）。
-> 上传接口的测试参考实现见 `tools/apiServer/docs/`（主项目，JWT 版旧接口，与本文 §3 的现网接口不同）。
->
-> 配套版本：SDK reai-card-sdk 0.0.6 / 主控 0.3.10（versionCode 310）/ WiFi 0.1.3。
+## 1. 主站与录音接收
 
----
+二代主控和 Wi-Fi 固件均以主站最新正式版本为准。旧域名透传存量设备的请求，新版不回退。主站独立于用户自建的录音上传接收端。测试用 JWT 服务不参与正式升级。
 
-## 1. 服务端有两个，别混
+## 2. OTA 版本信息接口
 
-| | 测试服务端 dyj2.dev.reai.com | 旧测试 apiServer（主项目 `tools/apiServer`） |
-|---|---|---|
-| 用途 | **现网设备实际对接**的收发服务 | 仅协议开发调试用 |
-| 上传接口 | `POST /api/upload/<deviceId>/<文件名>`（或 `/api/upload/<文件名>` + `x-device-id` 头） | `POST /api/files/:deviceId/upload`（JWT 必带） |
-| 认证 | 设备有 token 才带 `Authorization`（可选） | JWT Token 必带 |
-| 语义 | 2xx 且回执校验通过即删源（§3.2） | 2xx 返回文件元数据 JSON |
-| OTA | `/api/ota/info?mod=main\|wifi\|app` | `/api/ota/info?mod=main\|wifi` |
-
-新转写/接收服务对接**只看本文契约**，不关心背后是 nginx 静态还是真后端。
-
----
-
-## 2. OTA 版本信息接口（契约硬约束）
-
-**请求**（设备端发起，无需鉴权）：
+公开 GET 请求无需鉴权。
 
 ```text
-GET {api_url}{ota_path}
-# api_url 为设备 NVS 的 CONFIG 键（编译期默认 esp32c3wifi/config.h DEFAULT_API_BASE_URL）
-# ota_path 默认 /ota/info?mod=wifi；SDK 可经 set_sta_api_base_url / set_wifi_ota_info_path 修改
-# mod: main = nRF 主控，wifi = ESP32，app = Android App
+GET https://block2-api.wainao.chat/api/ota/info?mod=main
+GET https://block2-api.wainao.chat/api/ota/info?mod=wifi
 ```
 
-**响应**（200，application/json）：
+Wi-Fi 0.1.7 起直接访问主站，忽略历史 `api_url` 和 `ota_path`。SDK 使用 `OtaInfo::latest(OtaModule::Main)` 或 `OtaInfo::latest(OtaModule::Wifi)`。旧调用签名保留，只接受同一主站和对应查询路径。
+
+例如主控清单返回 HTTP 200。
 
 ```json
-{"version":"0.3.10","versionCode":310,"url":"https://dyj2.dev.reai.com/ota/fw_main/app_update_v310.zip"}
+{"version":"0.3.20","versionCode":320,"url":"https://hdd.dev.reai.com/ota/dyj2/app_update_v320.zip"}
 ```
 
-**设备端解析规则**（`esp32c3wifi/src/http_client.cpp`，硬编码行为）：
-
-| 约束 | 说明 |
-|---|---|
-| `version` / `versionCode` / `url` 三字段**必须同时存在** | 缺任何一个，设备判定响应非法，直接放弃本次检查 |
-| `url` 必须是**绝对地址** | 设备拿它直接下载，不做拼接；固件文件可与 API 不同域（放对象存储/CDN 即可） |
-| 升级条件：`versionCode > 设备当前值` | 否则视为「已是最新」；版本号约定 minor×100+patch（`0.3.10 → 310`，wifi `0.1.3 → 103`） |
-| `mod` 非法 | 服务端应返回 400，设备按失败处理 |
-
-**固件文件格式**：
-
-| mod | 格式 | 说明 |
-|---|---|---|
-| main | nRF DFU zip（`nrfutil pkg generate`，私钥签名） | 生成参数：`--hw-version 52 --sd-req 0x100 --application-version <versionCode>`；`sd-req` 必须是 `0x100`，写 `0xFF` 设备拒收 `SoftDevice version failure (ext 7)` |
-| wifi | ESP32 **app-only bin**（不是 merged bin） | 设备走 ESP32 HTTPUpdate，失败自动回滚；同一上电周期必须先 `OTA_WIFI_CHECK` 再 `OTA_WIFI_UPDATE` |
-| app | APK | 由 App 端下载安装，设备不经手 |
-
----
+下载地址限 `https://hdd.dev.reai.com/ota/dyj2/` 目录。主控名为 `app_update_v<versionCode>.zip`，Wi-Fi 名为 `fw_wifi-v<version>.bin`。两步均要求直连 200，下载前重新检查正式清单。版本码必须和三段版本对应，只在版本码高于已装值时升级。一代系统 APK 不使用这个接口。
 
 ## 3. 录音上传协议（STA / 一键同步共用）
 
@@ -133,12 +99,11 @@ Body:   文件二进制（HTTP Stream，边读 SD 边发，无大小上限）
 
 ---
 
-## 6. 换服务器的两种方式（存量设备 / 新固件）
+## 6. 升级来源和录音接收地址
 
-| 方式 | 操作 | 适用 |
-|---|---|---|
-| 运行期切参数 | `CONFIG_SET api_url` / `upload_url`（SDK `set_sta_api_base_url` / `set_wifi_upload_url`，或 dyj_web 批量下发） | 存量设备，立即生效，无需 OTA，可随时改回 |
-| 编译期默认值 | 改 `esp32c3wifi/config.h` 的 `DEFAULT_API_BASE_URL` → 重编 → 版本号 +1 | 新出厂 / 随 OTA 下发 |
+Wi-Fi 0.1.7 起固件固定查询主站。旧卡可单独配置 `api_url=https://block2-api.wainao.chat/api` 和 `ota_path=/ota/info?mod=wifi`，已在使用兼容转发的设备无需改址。
+
+录音接收由 `upload_url`（SDK `set_wifi_upload_url`）单独管理，升级前后保留用户的接收地址。不要把固件下载服务器用作录音接收端。
 
 `upload_url` 持久化需主控 ≥0.3.7 + WiFi ≥0.1.0；更早版本每次上传须显式带 `url`。值上限 63 字节（**带 27 位设备 ID 的长 URL 超限**，必须用短形式，见 §3.1）。
 
