@@ -34,7 +34,7 @@ ReAI 录音卡（DYJ-HD v2）的异步 Rust SDK：通过 BLE 控制设备、接�
 
 ```toml
 [dependencies]
-reai-card-sdk = { git = "https://github.com/ReAI-com/reai-card-sdk.git", tag = "v0.0.5" }
+reai-card-sdk = { git = "https://github.com/ReAI-com/reai-card-sdk.git", tag = "v0.0.12" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -261,8 +261,8 @@ async fn prepare_ap(device: &DyjDevice) -> reai_card_sdk::Result<()> {
 - 连路由器：`connect_wifi(ssid, password)`（最长约 12 秒）、`wifi_status()`（模块断电时直接返回 `status:"off"`）、`scan_wifi()`、`disconnect_wifi()`。热点激活时固件会跳过自动连路由器，两者互斥。
 - **查模块固件版本**：`wifi_status()` 的 `version`/`version_code` 是模块实时版本（WiFi 0.1.0 起；旧固件为 `None`）。`BASE_INFO.wifiVersion` 是主控缓存（模块开机上报时刷新）；热点模式下 `/api/ota/check` 也是实时值。升级后核对版本优先用 `wifi_status()`。
 - `start_access_point` / `stop_access_point` / `access_point_status` 需要带 `AP_` 透传的未来固件，v0.3.x 上调用会等到超时；当前固件用不到它们。
-- **ESP32 侧配置**（上传 / OTA 用，WiFi 0.1.0 短键）：`set_sta_api_base_url`（`api_url`）/ `set_wifi_upload_url`（`upload_url`）/ `set_wifi_ota_info_path`（`ota_path`）及对应读取（`None` = 未配置）。这些键经 nRF 透传，要求模块已上电；通用的 `set_config` / `config_value` / `delete_config` 对键长（≤31 字节）值长（≤63 字节）做本地校验。
-- **WiFi 模块 OTA**：`check_wifi_ota()` 后 `update_wifi_firmware(wait)` 一步跟到 `Success`/`Failed`；需要 STA 已连且 `api_url` 服务可用（见[已知限制](#已知限制与路线图)）。主控进 DFU 用 `enter_dfu_mode()`。
+- **ESP32 侧配置**（上传及旧版 OTA 短键）：`set_sta_api_base_url`（`api_url`）/ `set_wifi_upload_url`（`upload_url`）/ `set_wifi_ota_info_path`（`ota_path`）及对应读取（`None` = 未配置）。这些键经 nRF 透传，要求模块已上电；通用的 `set_config` / `config_value` / `delete_config` 对键长（≤31 字节）值长（≤63 字节）做本地校验。
+- **WiFi 模块 OTA**：`check_wifi_ota()` 后 `update_wifi_firmware(wait)` 一步跟到 `Success`/`Failed`；需要 STA 已连且升级服务可用（见[已知限制](#已知限制与路线图)）。主控进 DFU 用 `enter_dfu_mode()`。
 
 
 ### STA 上传到服务器（WiFi 0.1.0+）
@@ -276,7 +276,7 @@ async fn upload_all(device: &DyjDevice) -> reai_card_sdk::Result<()> {
     // 1) 连路由（热点会关闭；SD 卡此时归 WiFi 模块，BLE 文件命令不可用）
     device.connect_wifi("SSID", "password").await?;
     // 2) 上传：url 每次显式给（推荐），或先 set_wifi_upload_url 持久化默认值
-    let base = "https://dyj2.dev.reai.com/api/upload/<设备ID>";
+    let base = "https://receiver.example/api/upload/<设备ID>";
     for (name, outcome) in device.upload_all_via_sta(Some(base)).await? {
         match outcome {
             Ok(_) => println!("✅ {name}"),
@@ -331,7 +331,7 @@ use reai_card_sdk::{DeviceManager, DfuOptions, DfuPackage, DyjDevice, OtaInfo, O
 async fn upgrade_main(manager: &DeviceManager, device: &DyjDevice) -> reai_card_sdk::Result<()> {
     // 要不要升级由你决定：服务器版本 vs BASE_INFO.versionCode
     let installed = device.device_info().await?.version_code;
-    let latest = OtaInfo::fetch(reai_card_sdk::OTA_DEFAULT_API_BASE_URL, OtaModule::Main).await?;
+    let latest = OtaInfo::latest(OtaModule::Main).await?;
     if !latest.is_newer_than(installed) {
         return Ok(());
     }
@@ -372,7 +372,7 @@ async fn upgrade_wifi_locally(device: &DyjDevice, firmware: Vec<u8>) -> reai_car
 - `DfuOptions::default()` 走 20 字节包 + 每 4 包一次回执（bootloader 只有 8 个接收缓冲，macOS 会把排队的写一次塞进同一个连接事件，真机实测 10 包一批会丢一半），约 35–65 秒传完 170 KB；丢掉尾部包时 SDK 从 bootloader 的偏移续写而不是重建对象。`DfuReport::rewinds` 为 0 时可以把 `prn` 调大、确认链路 MTU 后把 `packet_size` 调到 244 提速。
 - 升级失败不会变砖：bootloader 校验不过保留旧应用；ESP32 写入失败留在旧分区。
 - `DfuPackage` 只接受应用镜像包；SoftDevice / bootloader 组合包不支持。
-- **给旧 WiFi 固件设备在线升级**：`OTA_WIFI_CHECK/UPDATE/PROCESS` 协议从 0.0.1 到 0.0.9 完全一致，所有旧版本都可用；固件内置默认服务器自始就是 `https://dyj2.dev.reai.com/api`（`OTA_DEFAULT_API_BASE_URL`），无需配置。注意：连路由会把热点关掉（STA 与 AP 互斥）；`BASE_INFO.wifiVersion` 需要主控 ≥ 0.3.5 才上报；个别出厂分区表放不下新固件时会升级失败，需 USB 重刷。
+- **给旧 WiFi 固件设备在线升级**：`OTA_WIFI_CHECK/UPDATE/PROCESS` 协议从 0.0.1 到 0.0.9 完全一致，所有旧版本都可用；新固件从主站查版本，旧卡默认入口保留兼容转发。注意：连路由会把热点关掉（STA 与 AP 互斥）；`BASE_INFO.wifiVersion` 需要主控 ≥ 0.3.5 才上报；个别出厂分区表放不下新固件时会升级失败，需 USB 重刷。
 
 ## 错误速查
 
@@ -408,7 +408,7 @@ make web                                # 网页控制台 http://127.0.0.1:8787
 
 - **Windows 未验证**：btleplug 支持 Windows，但本 SDK 未在 Windows 上跑过真机。
 - **STA 上传需新固件配套**：HTTP POST 上传（`upload_file_via_sta_to`）要求 WiFi ≥0.1.0；`upload_url` 配置键回落还需要主控 ≥0.3.7。每次显式传 `url` 时仅要求 WiFi ≥0.1.0。屏幕命令 `display_show` 需主控 ≥0.3.7。
-- **WiFi 模块在线 OTA**：`check_wifi_ota` / `update_wifi_firmware` 要求 STA 已连接，从 `api_url` + `ota_path`（默认 `/ota/info?mod=wifi`）拉取 `{version, versionCode, url}`。**已于 2026-10-21 真机验证完整下载升级**；**热点本地升级**（`AccessPointClient::upload_firmware`）与**主控 DFU**（`update_main_firmware`）同日真机通过。
+- **WiFi 模块在线 OTA**：连接路由器后从主站查询最新正式版本。Wi-Fi 0.1.7 起忽略历史 api_url 和 ota_path，0.1.6 及以下的默认入口经兼容转发查询。录音 upload_url 单独配置。
 - **主控 DFU 平台风险已确认可控**：经 `OTA` 进 bootloader 时蓝牙地址不变，macOS 的 GATT 缓存用"断开重连一次"兜底有效；无响应写丢包由 PRN 回执 + 对象 CRC 重试兜底（默认 PRN=4，见 `DfuOptions`）。
 - **AP_\* 透传**：当前固件 v0.3.x 不透传 `AP_START/AP_STOP/AP_STATUS`，相关 API 保留给未来固件。
 - **BLE 取走大文件**：固件以 200 B/25 ms 发送，MB 级文件请走热点快传。

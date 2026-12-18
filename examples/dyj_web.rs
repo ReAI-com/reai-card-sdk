@@ -752,7 +752,7 @@ async fn ensure_sta_connected_lenient(device: &DyjDevice) -> ApiResult<()> {
     }
 }
 
-/// 读设备的 OTA 服务器配置；`null` = 未配置（走固件内置默认，即 dyj2 服务）。
+/// 读取旧卡配置，Wi-Fi 0.1.7 起在线 OTA 固定使用主站。
 async fn wifi_ota_config(State(state): State<Arc<AppState>>) -> ApiResult<Json<serde_json::Value>> {
     let device = current_device(&state).await?;
     Ok(Json(serde_json::json!({
@@ -762,30 +762,23 @@ async fn wifi_ota_config(State(state): State<Arc<AppState>>) -> ApiResult<Json<s
             "apiBaseUrl": OTA_DEFAULT_API_BASE_URL,
             "otaInfoPath": OTA_DEFAULT_INFO_PATH,
         },
-        "hint": "所有 WiFi 固件版本的内置默认都指向 dyj2 服务，旧固件无需改配置；仅当设备被改过配置时才需要写回",
+        "hint": "Wi-Fi 0.1.7 起忽略旧 OTA 配置，旧卡可以显式切换到主站。",
     })))
 }
 
-/// `{apiBaseUrl?, otaInfoPath?}` 写入设备；空字符串 = 删除该项恢复固件默认。
+/// 仅在操作者明确选择时把旧卡配置设到主站，避免部分写入任意地址。
 async fn wifi_ota_set_config(
     State(state): State<Arc<AppState>>,
     Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    if body != serde_json::json!({"usePrimary": true}) {
+        return Err(ApiError(reai_card_sdk::SdkError::InvalidCommand(
+            "Only the primary OTA endpoint is supported".into(),
+        )));
+    }
     let device = current_device(&state).await?;
-    if let Some(base) = body.get("apiBaseUrl").and_then(serde_json::Value::as_str) {
-        if base.trim().is_empty() {
-            device.clear_config("api_url").await?;
-        } else {
-            device.set_sta_api_base_url(base.trim()).await?;
-        }
-    }
-    if let Some(path) = body.get("otaInfoPath").and_then(serde_json::Value::as_str) {
-        if path.trim().is_empty() {
-            device.clear_config("ota_path").await?;
-        } else {
-            device.set_wifi_ota_info_path(path.trim()).await?;
-        }
-    }
+    device.set_sta_api_base_url(OTA_DEFAULT_API_BASE_URL).await?;
+    device.set_wifi_ota_info_path(OTA_DEFAULT_INFO_PATH).await?;
     wifi_ota_config(State(state)).await
 }
 
@@ -1189,7 +1182,7 @@ async fn upload_url_get(State(state): State<Arc<AppState>>) -> ApiResult<Json<se
     let saved = device.wifi_upload_url().await?;
     Ok(Json(serde_json::json!({
         "saved": saved,
-        "suggested": "https://dyj2.dev.reai.com/api/upload",
+        "suggested": "",
     })))
 }
 

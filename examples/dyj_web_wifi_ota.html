@@ -47,8 +47,8 @@
   <div class="step"><h3><span class="no">0</span>说明</h3>
     <div class="note">
       本页给<strong>跑着旧 WiFi 固件的设备</strong>在线升级到服务器最新版：设备经路由器（STA）自行从
-      <code>https://dyj2.dev.reai.com/api</code> 拉固件，电脑只需蓝牙可达。<code>OTA_WIFI_*</code> 协议从
-      0.0.1 起未变，所有旧版本都适用；固件内置默认服务器就是 dyj2，通常无需改配置。
+      <code>https://block2-api.wainao.chat/api</code> 拉固件，电脑只需蓝牙可达。<code>OTA_WIFI_*</code> 协议从
+      0.0.1 起未变，所有旧版本都适用；旧卡默认入口由兼容服务转发，Wi-Fi 0.1.7 起直接访问主站。
       连路由期间<strong>设备热点会关闭</strong>（快传不可用），升级成功后模块重启、热点恢复。
     </div>
   </div>
@@ -84,13 +84,11 @@
     <div class="note">连上路由后模块进入纯 STA，设备热点关闭；升级完成后模块重启，热点自动恢复。</div>
   </div>
 
-  <div class="step"><h3><span class="no">3</span>OTA 服务器（通常无需改动） <span id="s3" class="badge">默认 dyj2</span></h3>
+  <div class="step"><h3><span class="no">3</span>OTA 主站与旧卡配置 <span id="s3" class="badge">主站</span></h3>
     <div class="row"><button onclick="readOtaConfig()">读当前配置</button><button onclick="serverInfo()">查服务器最新版本</button></div>
     <div class="row">
-      <input id="cfgBase" placeholder="https://dyj2.dev.reai.com/api" style="width:260px" title="api_url">
-      <input id="cfgPath" placeholder="/ota/info?mod=wifi" style="width:180px" title="ota_path">
-      <button class="danger" onclick="writeOtaConfig(false)">写入设备</button>
-      <button class="danger" onclick="writeOtaConfig(true)">恢复固件默认（删除配置）</button>
+      <button class="danger" onclick="writeOtaConfig()">为旧卡设置主站</button>
+      <span>仅适用于支持改址的旧固件。录音接收地址保持不变。</span>
     </div>
     <div class="kv"><span>设备当前配置</span><b id="cfgNow">未读取</b></div>
     <div class="kv"><span>服务器最新版本</span><b id="serverInfo">未查询</b></div>
@@ -256,34 +254,25 @@ async function readOtaConfig() {
   const cfg = await api('/api/wifi/ota/config');
   if (!cfg) return;
   $('cfgNow').textContent = JSON.stringify({apiBaseUrl: cfg.apiBaseUrl, otaInfoPath: cfg.otaInfoPath});
-  $('cfgBase').placeholder = cfg.firmwareDefaults.apiBaseUrl;
-  $('cfgPath').placeholder = cfg.firmwareDefaults.otaInfoPath;
-  badge('s3', cfg.apiBaseUrl == null && cfg.otaInfoPath == null ? '未配置→固件默认(dyj2)' : '已配置(覆盖默认)', cfg.apiBaseUrl == null && cfg.otaInfoPath == null ? 'on' : 'warn');
+  const matches = cfg.apiBaseUrl === cfg.firmwareDefaults.apiBaseUrl && cfg.otaInfoPath === cfg.firmwareDefaults.otaInfoPath;
+  badge('s3', matches ? '已设置主站' : '旧配置见下方，0.1.7 起忽略', matches ? 'on' : 'warn');
 }
-async function writeOtaConfig(reset) {
-  if (!reset && !confirm('把输入框中的服务器地址写入设备？仅当设备被改过配置时才需要。')) return;
-  if (reset && !confirm('删除设备上的服务器地址配置，恢复固件内置默认（dyj2）？')) return;
+async function writeOtaConfig() {
+  if (!confirm('将旧卡的 api_url 和 ota_path 设为主站？旧卡的激活服务也可能使用 api_url。')) return;
   busy('s3', '写入中…');
-  const body = reset ? {apiBaseUrl: '', otaInfoPath: ''} : {
-    apiBaseUrl: $('cfgBase').value.trim(),
-    otaInfoPath: $('cfgPath').value.trim(),
-  };
-  const cfg = await api('/api/wifi/ota/config', {method: 'POST', body});
-  if (cfg) { badge('s3', '已写入', 'on'); readOtaConfig(); }
+  const cfg = await api('/api/wifi/ota/config', {method: 'POST', body: {usePrimary: true}});
+  if (cfg) await readOtaConfig();
 }
 async function serverInfo() {
-  busy('s3', '查询中…');
-  const base = $('cfgBase').value.trim(), path = $('cfgPath').value.trim();
-  const params = new URLSearchParams();
-  if (base) params.set('base', base);
-  if (path) params.set('path', path);
-  const data = await api('/api/wifi/ota/server?' + params.toString());
+  const data = await api('/api/wifi/ota/server');
   if (data) $('serverInfo').textContent = `${data.info.version} (code ${data.info.versionCode}) ${data.info.url}`;
 }
 
 // ---------- 4 检查 ----------
 let updateAvailable = false;
 async function checkUpdate() {
+  updateAvailable = false;
+  $('btnUpdate').disabled = true;
   busy('s4', '检查中…（设备访问服务器，最长约 30s）');
   const data = await api('/api/wifi/ota/check');
   if (!data) { badge('s4', '检查失败', 'err'); $('checkResult').textContent = lastError; return; }
